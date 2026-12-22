@@ -1,9 +1,19 @@
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_EDITOR_ENTER
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_EDITOR_START_NEW_LINE
+import com.intellij.openapi.application.ex.ApplicationManagerEx
+import com.intellij.openapi.editor.CaretModel
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.FoldingModel
+import com.intellij.openapi.editor.LogicalPosition
 import com.intellij.openapi.editor.actions.EnterAction
+import org.acejump.EditorsCache
 import org.acejump.action.AceAction
 import org.acejump.config.AceConfig
 import org.acejump.test.util.BaseTest
+import org.acejump.view.TagCanvas
+import org.acejump.view.TagMarker
+import java.awt.Point
+import java.awt.image.BufferedImage
 
 /**
  * Functional test cases and end-to-end performance tests.
@@ -12,6 +22,43 @@ import org.acejump.test.util.BaseTest
  */
 
 class AceTest : BaseTest() {
+  fun `test tags paint without taking locks or fetching the document`() {
+    makeEditor("word word", visibleLines = 3)
+    val editor = myFixture.editor
+    // The 2025.1 test SDK takes read locks inside its geometry methods. Model a single
+    // line with the lock-free EDT conversions of 2026.3 so we test AceJump's own calls.
+    val canvas = TagCanvas(object : Editor by editor {
+      override fun getCaretModel() = object : CaretModel by editor.caretModel {
+        override fun getOffset() = 0
+      }
+      override fun getFoldingModel() = object : FoldingModel by editor.foldingModel {
+        override fun isOffsetCollapsed(offset: Int) = false
+      }
+      override fun getLineHeight() = 20
+      override fun getAscent() = 15
+      override fun offsetToVisualLine(offset: Int, beforeSoftWrap: Boolean) = 0
+      override fun visualLineToY(line: Int) = 0
+      override fun xyToLogicalPosition(p: Point) = LogicalPosition(0, p.x / 10)
+      override fun logicalPositionToOffset(pos: LogicalPosition) = pos.column
+      override fun offsetToXY(offset: Int, leanForward: Boolean, beforeSoftWrap: Boolean) = Point(offset * 10, 0)
+      override fun getDocument() = error("Painting should use the search snapshot")
+    })
+    val image = BufferedImage(320, 100, BufferedImage.TYPE_INT_ARGB)
+    val graphics = image.createGraphics()
+    try {
+      canvas.setSize(image.width, image.height)
+      canvas.setMarkers(listOf(TagMarker.create(editor, "ab", 0, "wo"), TagMarker.create(editor, "cd", 5, "wo")))
+      ApplicationManagerEx.getApplicationEx().prohibitTakingLocksInsideAndRun(
+        { canvas.paint(graphics) }, false, "No locks during tag painting"
+      )
+      assertTrue(image.getRGB(0, 0, image.width, image.height, null, 0, image.width).any { it != 0 })
+    } finally {
+      graphics.dispose()
+      canvas.unbind()
+      EditorsCache.invalidate()
+    }
+  }
+
   fun `test that scanner finds all occurrences of single character`() =
     assertEquals("test test test".search("t"), setOf(0, 3, 5, 8, 10, 13))
 

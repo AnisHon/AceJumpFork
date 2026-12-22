@@ -18,13 +18,17 @@ import kotlin.math.max
 /**
  * Describes a 1 or 2 character shortcut that points to a specific character in the editor.
  */
-class TagMarker(
+class TagMarker private constructor(
   private val tag: String,
   val offsetL: Int,
   val offsetR: Int,
   private val shiftR: Int,
-  private val hasSpaceRight: Boolean
+  private val hasSpaceRight: Boolean,
+  private val text: CharSequence?
 ) {
+  constructor(tag: String, offsetL: Int, offsetR: Int, shiftR: Int, hasSpaceRight: Boolean) :
+    this(tag, offsetL, offsetR, shiftR, hasSpaceRight, null)
+
   private val length = tag.length
 
   companion object {
@@ -44,7 +48,7 @@ class TagMarker(
       else
         tag.uppercase()
 
-      return TagMarker(displayedTag, offset, offset + max(0, matching - 1), tag.length - displayedTag.length, hasSpaceRight)
+      return TagMarker(displayedTag, offset, offset + max(0, matching - 1), tag.length - displayedTag.length, hasSpaceRight, chars)
     }
 
     /**
@@ -110,8 +114,10 @@ class TagMarker(
   private fun alignTag(editor: Editor, cache: EditorOffsetCache, font: TagFont, occupied: List<Rectangle>): Rectangle? {
     val boundaries = VISIBLE_ON_SCREEN
 
-    if (hasSpaceRight || offsetL !in 1 until editor.document.textLength || isLineEnding(editor.immutableText[offsetL - 1])) {
-      val rectR = createRightAlignedTagRect(editor, cache, font)
+    // Use the same immutable text as the search, even if the document has changed before repaint.
+    val chars = text ?: editor.immutableText
+    if (hasSpaceRight || offsetL !in 1 until chars.length || isLineEnding(chars[offsetL - 1])) {
+      val rectR = createRightAlignedTagRect(editor, cache, font, chars)
       return rectR.takeIf { boundaries.isOffsetInside(editor, offsetR, cache) && occupied.none(rectR::intersects) }
     }
 
@@ -119,23 +125,18 @@ class TagMarker(
     if (rectL.x >= 0 && occupied.none(rectL::intersects))
       return rectL.takeIf { boundaries.isOffsetInside(editor, offsetL, cache) }
 
-    val rectR = createRightAlignedTagRect(editor, cache, font)
+    val rectR = createRightAlignedTagRect(editor, cache, font, chars)
     if (occupied.none(rectR::intersects))
       return rectR.takeIf { boundaries.isOffsetInside(editor, offsetR, cache) }
 
     return null
   }
 
-  private fun createRightAlignedTagRect(editor: Editor, cache: EditorOffsetCache, font: TagFont): Rectangle {
+  private fun createRightAlignedTagRect(editor: Editor, cache: EditorOffsetCache, font: TagFont, chars: CharSequence): Rectangle {
     val pos = cache.offsetToXY(editor, offsetR)
   
-    val char = if (offsetR >= editor.document.textLength)
-      ' ' // Use the width of a space on the last line.
-    else editor.immutableText[offsetR].let {
-      // Use the width of a space on empty lines.
-      if (isLineEnding(it)) ' ' else it
-    }
-  
+    // Use the width of a space on empty lines and at the end of the document.
+    val char = chars.getOrNull(offsetR)?.takeUnless(::isLineEnding) ?: ' '
     val shift = font.editorFontMetrics.charWidth(char) + (font.tagCharWidth * shiftR)
     return Rectangle(pos.x + shift, pos.y, (font.tagCharWidth * length) + 4, font.lineHeight)
   }

@@ -1,6 +1,7 @@
 package org.acejump.view
 
 import com.intellij.openapi.application.ApplicationInfo
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
@@ -58,9 +59,12 @@ internal class TagCanvas(private val editor: Editor): JComponent(), CaretListene
   override fun paint(g: Graphics) {
     if (markers.isNullOrEmpty()) return
 
-    // Older platforms require read access for some editor queries.
-    // IntelliJ 2026.3 prohibits taking the lock during painting.
-    if (paintRequiresReadLock) read { super.paint(g) } else super.paint(g)
+    // On 263+ editor geometry and folding can be queried on the EDT without a read action.
+    // Older platforms may need read access for coordinate conversion (#447).
+    if (paintRequiresReadLock && !ApplicationManager.getApplication().isReadAccessAllowed)
+      read { super.paint(g) }
+    else
+      super.paint(g)
   }
 
   override fun paintChildren(g: Graphics) {
